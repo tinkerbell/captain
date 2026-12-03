@@ -31,9 +31,16 @@ entirely from RAM.
 
 ### Tink-agent image registries
 
-The `insecure_registries` kernel parameter accepts a comma-separated list. Bare entries and `http://`
-use plain HTTP. An `https://` entry skips TLS certificate verification. For example,
-`insecure_registries=foo.local,http://bar.local:5000,https://baz.local`.
+Set both `registry_username` and `registry_password` on the kernel command line to authenticate the image
+pull. Setup uses the host from `docker_registry` when set, or the registry in a fully qualified
+`tink_worker_image`. For an unqualified Docker Hub image, set `docker_registry=docker.io` to enable login.
+
+`insecure_registries` accepts a comma-separated list, for example
+`mirror.example,http://cache.example:5000,https://registry.example:5443`. Bare entries and `http://` use plain
+HTTP. To log in to and pull from an HTTPS registry with a self-signed or untrusted certificate, explicitly
+list it with `https://` to skip certificate verification. Use the same host and any explicit port as in the
+image reference and `docker_registry`. The `tinkerbell_insecure_tls` parameter applies to the connection
+to tink-server.
 
 ## Build model
 
