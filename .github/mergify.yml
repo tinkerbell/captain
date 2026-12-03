@@ -10,14 +10,22 @@ queue_rules:
           - author=jacobweinstock
       - "#changes-requested-reviews-by=0"
       - check-success=DCO
-      - check-success=build-initramfs (amd64)
-      - check-success=build-initramfs (arm64)
-      - check-success=build-kernel (amd64)
-      - check-success=build-kernel (arm64)
+      - check-success=prepare
       - check-success=download-tools (amd64)
       - check-success=download-tools (arm64)
-      - check-success=build-iso (amd64)
-      - check-success=build-iso (arm64)
+      - check-success=build-dockerfile (amd64)
+      - check-success=build-dockerfile (arm64)
+      - check-success=build-captainos-kernel (amd64)
+      - check-success=build-captainos-kernel (arm64)
+      - check-success=build-captainos trixie-full (amd64)
+      - check-success=build-captainos trixie-full (arm64)
+      - check-success=build-captainos trixie-rockchip64 (arm64)
+      - check-success=build-captainos trixie-rockchip64-vendor (arm64)
+      - check-success=build-captainos trixie-genio (arm64)
+      - check-success=build-captainos trixie-meson64 (arm64)
+      - check-success=build-captainos trixie-armbian-rpi (arm64)
+      - check-success=build-captainos (with kernel) trixie-slim (amd64)
+      - check-success=build-captainos (with kernel) trixie-slim (arm64)
       - label!=do-not-merge
       - label=ready-to-merge
     merge_conditions:
@@ -28,24 +36,30 @@ queue_rules:
           - author=jacobweinstock
       - "#changes-requested-reviews-by=0"
       - check-success=DCO
-      - check-success=build-initramfs (amd64)
-      - check-success=build-initramfs (arm64)
-      - check-success=build-kernel (amd64)
-      - check-success=build-kernel (arm64)
+      - check-success=prepare
       - check-success=download-tools (amd64)
       - check-success=download-tools (arm64)
-      - check-success=build-iso (amd64)
-      - check-success=build-iso (arm64)
+      - check-success=build-dockerfile (amd64)
+      - check-success=build-dockerfile (arm64)
+      - check-success=build-captainos-kernel (amd64)
+      - check-success=build-captainos-kernel (arm64)
+      - check-success=build-captainos trixie-full (amd64)
+      - check-success=build-captainos trixie-full (arm64)
+      - check-success=build-captainos trixie-rockchip64 (arm64)
+      - check-success=build-captainos trixie-rockchip64-vendor (arm64)
+      - check-success=build-captainos trixie-genio (arm64)
+      - check-success=build-captainos trixie-meson64 (arm64)
+      - check-success=build-captainos trixie-armbian-rpi (arm64)
+      - check-success=build-captainos (with kernel) trixie-slim (amd64)
+      - check-success=build-captainos (with kernel) trixie-slim (arm64)
       - label!=do-not-merge
       - label=ready-to-merge
       # This extra condition forces draft PR mode (prevents in-place checks)
       - queue-position>=0
     merge_method: merge
-    commit_message_template: |
-      {{ title }} (#{{ number }})
-
-      {{ body }}
-
+    commit_message_format:
+      title: pr-title
+      body: pr-body
 pull_request_rules:
   - name: refactored queue action rule
     conditions: []
