@@ -9,7 +9,9 @@
 #   registry_password=<pass>        Registry auth password
 #   tinkerbell_tls=<bool>           Enable TLS for tink-server
 #   tinkerbell_insecure_tls=<bool>  Allow insecure TLS
-#   insecure_registries=<list>      Comma-separated insecure registries
+#   insecure_registries=<list>      Comma-separated host[:port] entries.
+#                                   Bare hosts and http:// use plain HTTP.
+#                                   https:// skips certificate verification.
 
 set -euo pipefail
 
@@ -18,6 +20,7 @@ EXTRACT_DIR="/var/lib/tink-agent"
 
 # --- JSON logging helper ---
 # Usage: log_info "message" ["key" "value" ...]
+#        log_warn "message" ["key" "value" ...]
 #        log_error "message" ["key" "value" ...]
 _json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\t/\\t/g'; }
 _log() {
@@ -33,14 +36,17 @@ _log() {
     printf '{"time":"%s","level":"%s","msg":"%s"%s}\n' "$ts" "$level" "$(_json_escape "$msg")" "$extra"
 }
 log_info()  { _log "info"  "$@"; }
+log_warn()  { _log "warn"  "$@"; }
 log_error() { _log "error" "$@"; }
 
 # --- Parse /proc/cmdline ---
 parse_cmdline() {
-    local cmdline
+    local cmdline param
+    local -a params
     cmdline=$(cat /proc/cmdline)
+    read -ra params <<< "$cmdline"
 
-    for param in $cmdline; do
+    for param in "${params[@]}"; do
         case "$param" in
             tink_worker_image=*)       TINK_IMAGE="${param#*=}" ;;
             docker_registry=*)         DOCKER_REGISTRY="${param#*=}" ;;
@@ -77,21 +83,44 @@ configure_insecure_registries() {
     fi
 
     log_info "configuring insecure registries" "registries" "${INSECURE_REGISTRIES}"
-    local certs_dir="/etc/containerd/certs.d"
+    local certs_dir="$1"
+    local registry scheme authority url
+    local authority_pattern='^([[:alnum:]_][[:alnum:]_.-]*|\[[[:xdigit:]:.]+\])(:[0-9]+)?$'
+    local -a registries
 
-    IFS=',' read -ra REGISTRIES <<< "$INSECURE_REGISTRIES"
-    for registry in "${REGISTRIES[@]}"; do
-        registry=$(echo "$registry" | xargs)  # trim whitespace
+    IFS=',' read -ra registries <<< "$INSECURE_REGISTRIES"
+    for registry in "${registries[@]}"; do
+        registry="${registry#"${registry%%[![:space:]]*}"}"
+        registry="${registry%"${registry##*[![:space:]]}"}"
         [[ -z "$registry" ]] && continue
-        mkdir -p "${certs_dir}/${registry}"
-        cat > "${certs_dir}/${registry}/hosts.toml" <<EOF
-server = "http://${registry}"
 
-[host."http://${registry}"]
+        scheme=http
+        case "$registry" in
+            https://*) scheme=https; authority="${registry#https://}" ;;
+            http://*)  authority="${registry#http://}" ;;
+            *)         authority="$registry" ;;
+        esac
+        authority="${authority%/}"
+        if [[ ! "$authority" =~ $authority_pattern ]]; then
+            log_warn "ignoring invalid insecure registry" "registry" "$registry"
+            continue
+        fi
+
+        # The authority is also the namespace containerd uses for the image registry.
+        mkdir -p "${certs_dir}/${authority}"
+        url="${scheme}://${authority}"
+        {
+            cat <<EOF
+server = "${url}"
+
+[host."${url}"]
   capabilities = ["pull", "resolve", "push"]
-  skip_verify = true
 EOF
-        log_info "configured insecure registry" "registry" "${registry}"
+            if [[ "$scheme" == https ]]; then
+                printf '  skip_verify = true\n'
+            fi
+        } > "${certs_dir}/${authority}/hosts.toml"
+        log_info "configured insecure registry" "registry" "$url"
     done
 }
 
@@ -112,6 +141,37 @@ wait_for_containerd() {
     log_info "containerd is ready"
 }
 
+# --- Log into the registry (if credentials were provided) ---
+registry_login() {
+    if [[ -z "${REGISTRY_USERNAME:-}" && -z "${REGISTRY_PASSWORD:-}" ]]; then
+        return
+    fi
+    if [[ -z "${REGISTRY_USERNAME:-}" || -z "${REGISTRY_PASSWORD:-}" ]]; then
+        log_warn "skipping registry login: both registry_username and registry_password are required"
+        return
+    fi
+
+    local login_host="${DOCKER_REGISTRY:-}"
+    if [[ -n "$login_host" ]]; then
+        login_host="${login_host%%/*}"
+    else
+        login_host="${TINK_IMAGE%%/*}"
+        # An image's tag or namespace can look like a registry. Only use an explicit host.
+        if [[ "$TINK_IMAGE" != */* ||
+              ( "$login_host" != localhost && "$login_host" != *[.:A-Z]* ) ]]; then
+            log_warn "skipping registry login: set docker_registry or qualify tink_worker_image with a registry"
+            return
+        fi
+    fi
+
+    log_info "logging into registry" "host" "${login_host}"
+    if ! printf '%s' "${REGISTRY_PASSWORD}" \
+        | nerdctl login "${login_host}" -u "${REGISTRY_USERNAME}" --password-stdin; then
+        log_error "registry login failed" "host" "${login_host}"
+        exit 1
+    fi
+}
+
 # --- Pull the tink-agent image ---
 pull_image() {
     log_info "pulling tink-agent image" "image" "${TINK_IMAGE}"
@@ -125,6 +185,8 @@ pull_image() {
         log_info "image already present locally, skipping pull"
         return
     fi
+
+    registry_login
 
     while true; do
         attempt=$((attempt + 1))
@@ -229,16 +291,21 @@ EOF
     chmod 600 "$env_file"
 }
 
-# --- Main ---
-log_info "tink-agent-setup starting"
-parse_cmdline
+main() {
+    log_info "tink-agent-setup starting"
+    parse_cmdline
 
-log_info "configuration" "image" "${TINK_IMAGE}" "grpcAuthority" "${GRPC_AUTHORITY:-}" "workerID" "${WORKER_ID:-}" "syslogHost" "${SYSLOG_HOST:-}"
+    log_info "configuration" "image" "${TINK_IMAGE}" "grpcAuthority" "${GRPC_AUTHORITY:-}" "workerID" "${WORKER_ID:-}" "syslogHost" "${SYSLOG_HOST:-}"
 
-wait_for_containerd
-configure_insecure_registries
-pull_image
-extract_binary
-write_env_file
+    wait_for_containerd
+    configure_insecure_registries /etc/containerd/certs.d
+    pull_image
+    extract_binary
+    write_env_file
 
-log_info "tink-agent-setup complete"
+    log_info "tink-agent-setup complete"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main
+fi

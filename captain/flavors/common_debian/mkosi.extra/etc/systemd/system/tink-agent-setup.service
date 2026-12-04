@@ -6,12 +6,24 @@ Requires=containerd.service
 # Only start when Tinkerbell parameters are on the kernel command line
 ConditionKernelCommandLine=|tink_worker_image
 ConditionKernelCommandLine=|docker_registry
+# Rate-limit setup to 10 starts per 10 minutes.
+StartLimitIntervalSec=600
+StartLimitBurst=10
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/bin/tink-agent-setup
 TimeoutStartSec=300
+
+# Retry the full setup with backoff after a transient registry or network failure.
+Restart=on-failure
+RestartSec=5
+RestartMaxDelaySec=60
+RestartSteps=5
+
+# A failed setup cancels the agent's start job. Queue it again after setup succeeds.
+ExecStartPost=-/usr/bin/systemctl --no-block start tink-agent.service
 
 # Logging
 StandardOutput=journal
