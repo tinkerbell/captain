@@ -29,6 +29,19 @@ entirely from RAM.
    extracts the binary, and runs it as a host process
 5. tink-agent connects to the Tinkerbell server and executes provisioning workflows
 
+### Tink-agent image registries
+
+Set both `registry_username` and `registry_password` on the kernel command line to authenticate the image
+pull. Setup uses the host from `docker_registry` when set, or the registry in a fully qualified
+`tink_worker_image`. For an unqualified Docker Hub image, set `docker_registry=docker.io` to enable login.
+
+`insecure_registries` accepts a comma-separated list, for example
+`mirror.example,http://cache.example:5000,https://registry.example:5443`. Bare entries and `http://` use plain
+HTTP. To log in to and pull from an HTTPS registry with a self-signed or untrusted certificate, explicitly
+list it with `https://` to skip certificate verification. Use the same host and any explicit port as in the
+image reference and `docker_registry`. The `tinkerbell_insecure_tls` parameter applies to the connection
+to tink-server.
+
 ## Build model
 
 The current CLI is click-based (`captain`) with flavor-driven image generation.
